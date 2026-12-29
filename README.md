@@ -1,169 +1,200 @@
-# usbtree
+<h1 align="center">hubscope</h1>
 
-Cross-platform TUI for inspecting the USB device tree (Linux, macOS, Windows). Enumerates via [nusb](https://crates.io/crates/nusb) — pure Rust, no root, no libusb. One static binary, zero runtime deps: **~1.5 MB download, ~5–7 MB on disk**.
+<p align="center">A live USB device tree for your terminal: a Rust TUI that needs no root and no libusb.</p>
 
-![usbtree](https://img.shields.io/badge/rust-ratatui-blue)
-[![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![ci](https://github.com/gnomeria/usbtree/actions/workflows/ci.yml/badge.svg)](https://github.com/gnomeria/usbtree/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/gnomeria/usbtree)](https://github.com/gnomeria/usbtree/releases/latest)
+<p align="center">
+<a href="https://github.com/arievilodev/hubscope"><img src="https://img.shields.io/github/stars/arievilodev/hubscope?style=social" alt="GitHub stars"></a> <img src="https://img.shields.io/github/last-commit/arievilodev/hubscope" alt="Last commit"> <img src="https://img.shields.io/github/issues/arievilodev/hubscope" alt="Open issues"> <img src="https://img.shields.io/github/languages/top/arievilodev/hubscope" alt="Top language">
+</p>
 
-**Website:** [gnomeria.github.io/usbtree](https://gnomeria.github.io/usbtree)
+hubscope lets you inspect the USB device tree on Linux, macOS, and Windows from a single terminal UI. It enumerates devices through [nusb](https://crates.io/crates/nusb), a pure Rust library, so it needs no root privileges and no libusb. It is a mirror of [gnomeria/usbtree](https://github.com/gnomeria/usbtree); see [Provenance and credits](#provenance-and-credits).
 
-![usbtree demo](docs/screenshots/demo.gif)
+![hubscope demo](docs/screenshots/demo.gif)
+
+## Table of contents
+
+- [What it does](#what-it-does)
+- [Features](#features)
+- [Platform support](#platform-support)
+- [Quick start / Installation](#quick-start--installation)
+- [Usage](#usage)
+- [Key bindings](#key-bindings)
+- [Configuration](#configuration)
+- [Activity metrics (Linux)](#activity-metrics-linux)
+- [How it works](#how-it-works)
+- [Project structure](#project-structure)
+- [Development](#development)
+- [Contributing](#contributing)
+- [License](#license)
+- [Provenance and credits](#provenance-and-credits)
+
+## What it does
+
+hubscope draws the USB topology as a tree: hubs, the devices attached to them, their classes, their negotiated speeds, and the port path that leads to each one. The tree rescans every second, so plugging or unplugging a device shows up without restarting the program. Each device gets a human-readable name from a fallback chain of sources, and a detail panel shows the lower-level identifiers.
+
+The binary is a single static executable with no runtime dependencies. The upstream project reports a download size of about 1.5 MB and about 5 to 7 MB on disk.
+
+## Features
+
+- **Live USB tree** with a color-coded class gutter, per-class icons, tree rails, and speed badges (`▂` low/full speed, `▄` high speed at 480M, `█` SuperSpeed+ at 5G/10G). Hubs collapse and expand with `Enter`, `Space`, `h`, and `l`, and a collapsed hub shows `▸` with a `+N` child count.
+- **Friendly names** resolved in this order: `overrides.ids`, then descriptor strings, then a downloaded usb.ids database (`--updatelist`), then an embedded snapshot, then vendor and class heuristics.
+- **Composite devices** (class 0xef) are classified by their interface class, so a composite audio interface appears as Audio rather than Misc.
+- **Hot-plug watch**: newly plugged devices flash green, and unplugged devices linger as red ghosts for 30 seconds. Every event is written to a timestamped log.
+- **Detail panel** showing the sysfs path, vendor and product IDs (vid:pid), vendor, class, speed, `bMaxPower`, serial number, and connected children.
+- **USB storage view**: select a drive, or run `usbtree --dump`, to see its disks, volumes, and mount points. Linux shows block device paths, including stacked LUKS and LVM devices. macOS shows BSD disk paths and mounted volumes. Windows shows physical drives, volume GUID paths, drive letters, and mounted folders.
+- **Safe eject on Linux** (unprivileged): `e` on a mass-storage device unmounts it and cuts port power through udisks2, after a confirmation dialog.
+- **PCI view** (`p`): a flat, address-sorted PCI list with a detail pane showing prog-if, subsystem, link speed and width, NUMA node, IOMMU group, and power state.
+- **Live filter** (`/`), **yank** (`y` copies vid:pid, `Y` copies full details), and a `--dump` mode that prints the tree once without the TUI.
+- **Live activity sparklines and bandwidth** on Linux. See [Activity metrics (Linux)](#activity-metrics-linux).
 
 ## Platform support
 
 | Feature                                              |     Linux     | macOS | Windows |
 | ---------------------------------------------------- | :-----------: | :---: | :-----: |
-| Device tree — hubs, classes, speeds, tree rails      |      ✅       |  ✅   |   ✅    |
+| Device tree: hubs, classes, speeds, tree rails       |      ✅       |  ✅   |   ✅    |
 | Friendly names (`overrides.ids` + usb.ids)           |      ✅       |  ✅   |   ✅    |
-| Hot-plug watch + timestamped event log               |      ✅       |  ✅   |   ✅    |
-| Detail panel — sysfs path, vid:pid, serial, children |      ✅       |  ✅   |   ✅    |
-| Device power — advertised `bMaxPower`                |      ✅       |  ✅   |    —    |
-| Live activity sparklines — URBs/s (unprivileged)     |      ✅       |   —   |    —    |
-| Real bandwidth — bytes/s via usbmon (root)           |      ✅       |   —   |    —    |
-| Prebuilt binaries                                    | amd64 · arm64 | arm64 |  amd64  |
+| Hot-plug watch and timestamped event log             |      ✅       |  ✅   |   ✅    |
+| Detail panel: sysfs path, vid:pid, serial, children  |      ✅       |  ✅   |   ✅    |
+| Device power: advertised `bMaxPower`                 |      ✅       |  ✅   |    —    |
+| Live activity sparklines: URBs/s (unprivileged)      |      ✅       |   —   |    —    |
+| Real bandwidth: bytes/s via usbmon (root)            |      ✅       |   —   |    —    |
 
-Live per-device activity is Linux-only — [why →](#activity-metrics-linux).
+Live per-device activity is available only on Linux.
 
-## Install
+## Quick start / Installation
+
+hubscope is built from source with Cargo. You need a recent Rust toolchain installed with [rustup](https://rustup.rs/).
+
+```sh
+cargo install --git https://github.com/arievilodev/hubscope
+```
+
+Or clone the repository and build it locally:
+
+```sh
+git clone https://github.com/arievilodev/hubscope.git
+cd hubscope
+cargo build --release
+./target/release/usbtree
+```
 
 > [!NOTE]
-> The shell installer and prebuilt links need a published GitHub release. None yet? Install from source.
+> The examples in this README use the command name `usbtree`, which is the name used by the upstream project. Check the `[package]` section of `Cargo.toml` for the binary name this repository produces, and substitute it where needed.
 
-**Homebrew** (Linux · macOS Apple Silicon)
-
-```sh
-brew install usbtree
-```
-
-**Linux / macOS** (shell installer)
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/gnomeria/usbtree/main/scripts/install.sh | sh
-```
-
-**Windows**
-
-```powershell
-irm https://raw.githubusercontent.com/gnomeria/usbtree/main/scripts/install.ps1 | iex
-```
-
-**From source**
-
-```sh
-cargo install --git https://github.com/gnomeria/usbtree
-```
-
-Installers verify the archive's sha256 against `checksums.txt` and install to `/usr/local/bin` or `~/.local/bin` (Linux/macOS) / `%LOCALAPPDATA%\usbtree\bin` + user `PATH` (Windows). Env vars (prefix `$env:` in PowerShell):
-
-| Variable               | Effect                                                     |
-| ---------------------- | ---------------------------------------------------------- |
-| `USBTREE_VERSION`      | pin a version, e.g. `0.0.1` (default: latest)              |
-| `USBTREE_INSTALL_DIR`  | install directory override                                 |
-| `USBTREE_SUDO_SYMLINK` | `1` also symlinks into `/usr/local/bin` via `sudo`, so `sudo usbtree` finds it for usbmon bytes/s |
-
-Or grab a `usbtree_<version>_<os>-<arch>.{tar.gz,zip}` archive from the [latest release](https://github.com/gnomeria/usbtree/releases/latest); each sha256 is in `checksums.txt`.
-
-> [!NOTE]
-> **macOS and Windows binaries are not code-signed or notarized.**
-> - **macOS**: the install script and Homebrew formula clear the quarantine flag; manual downloads need `xattr -d com.apple.quarantine ./usbtree` (or right-click → Open once).
-> - **Windows**: SmartScreen may warn — _More info_ → _Run anyway_, or `Unblock-File usbtree.exe`.
-> Verify the sha256 or build from source if in doubt.
-
-## Features
-
-- Live USB tree — color-coded class gutter, per-class icons, tree rails, speed badges (`▂` low/full, `▄` high 480M, `█` SuperSpeed+ 5G/10G); rescans every second. Collapse hubs with `Enter`/`Space`/`h`/`l` → `▸` + `+N` child badge
-- Names via fallback chain: `overrides.ids` → descriptor strings → downloaded [usb.ids](http://www.linux-usb.org/usb-ids.html) (`--updatelist`) → embedded snapshot → vendor/class heuristics
-- Composite/Misc (0xef) devices classified by interface class, so e.g. a MOTU M2 shows as Audio, not Misc
-- Hot-plug watch — plugged flash green, unplugged linger as red ghosts for 30 s, all events logged with timestamps
-- Live per-device activity (Linux) — inline sparklines + detail-pane bandwidth graph; URBs/s unprivileged, real bytes/s via usbmon (root, see below)
-- Detail panel — sysfs path, vid:pid, vendor, class, speed, `bMaxPower`, serial, connected children
-- USB storage — select a drive or run `usbtree --dump` to see its disks, volumes, and mount points. Linux shows block paths (including stacked LUKS/LVM devices), macOS shows BSD disk paths and mounted volumes, and Windows shows physical drives, volume GUID paths, drive letters, and mounted folders.
-- Safe eject (Linux, unprivileged) — `e` on a mass-storage device unmounts + cuts port power via udisks2, with a confirm dialog
-- PCI view (`p`) — flat address-sorted PCI list with detail pane (prog-if, subsystem, link speed/width, NUMA, IOMMU group, power state)
-- Live filter (`/`), yank (`y` vid:pid, `Y` full details), `--dump` prints the tree once (no TUI)
+The `scripts/` directory contains an installer for Linux and macOS (`install.sh`) and one for Windows (`install.ps1`). They are inherited from the upstream project, and this mirror does not confirm that their download locations apply to this repository. Build from source unless you have checked them.
 
 ## Usage
 
 ```sh
-usbtree                   # TUI
+usbtree                   # open the TUI
 usbtree --dump            # print the tree once and exit
-usbtree --updatelist      # download the latest usb.ids into the config dir
-usbtree --upgrade         # update to the latest release (re-runs the installer)
+usbtree --updatelist      # download the latest usb.ids into the config directory
 usbtree --version         # print the version
 usbtree --help            # list all flags (also -h)
-usbtree --demo            # fake tree with scripted hot-plug + traffic (no hardware)
-usbtree --light           # use light theme (for light background terminals)
+usbtree --demo            # show a fake tree with scripted hot-plug and traffic (no hardware needed)
+usbtree --light           # use the light theme for light-background terminals
 usbtree --theme terminal  # use the terminal's own colors
 ```
 
-Set `USBTREE_THEME` for a default startup theme, e.g.
-`export USBTREE_THEME=tokyo-night`. It accepts the same names and aliases as
-`--theme` (see `usbtree --help`). Theme flags override the environment. The
-last flag wins, including `--light` (Latte).
+Set `USBTREE_THEME` to choose a default theme at startup:
 
-`--upgrade` re-runs the official installer for your platform, so it honours the
-same env vars — e.g. `USBTREE_VERSION=0.1.0 usbtree --upgrade` pins a version,
-`USBTREE_INSTALL_DIR` picks the target dir. Homebrew installs: use `brew upgrade usbtree` instead.
+```sh
+export USBTREE_THEME=tokyo-night
+```
 
-| Key                   | Action              |
-| --------------------- | ------------------- |
-| `j`/`k`, arrows       | move selection      |
-| `Enter`/`Space`       | collapse/expand hub |
-| `h`/`←`, `l`/`→`      | fold / unfold       |
-| `g`/`Home`, `G`/`End` | top / bottom        |
-| `/`                   | filter tree         |
-| `Tab`                 | focus tree / events |
-| `y` / `Y`             | yank id / details   |
-| `e`                   | safe-eject storage  |
-| `p`                   | toggle USB / PCI    |
-| `r`                   | force rescan        |
-| `t`                   | toggle theme        |
-| `q` / `Esc`           | quit                |
+The variable accepts the same names and aliases as `--theme`; run `usbtree --help` for the list. Theme flags override the environment variable, and when several theme flags are given the last one wins, including `--light`, which selects Latte.
+
+The upstream `--upgrade` flag re-runs the installer for your platform, so it honours the installer's environment variables. This repository's installer has not been verified, so treat `--upgrade` as unconfirmed for this mirror.
+
+## Key bindings
+
+| Key                   | Action               |
+| --------------------- | -------------------- |
+| `j` / `k`, arrows     | Move selection       |
+| `Enter` / `Space`     | Collapse or expand hub |
+| `h` / `←`, `l` / `→`  | Fold / unfold        |
+| `g` / `Home`, `G` / `End` | Top / bottom     |
+| `/`                   | Filter the tree      |
+| `Tab`                 | Switch focus between tree and events |
+| `y` / `Y`             | Yank id / details    |
+| `e`                   | Safe-eject storage   |
+| `p`                   | Toggle USB / PCI view |
+| `r`                   | Force rescan         |
+| `t`                   | Toggle theme         |
+| `q` / `Esc`           | Quit                 |
 
 ## Configuration
 
-Config lives in `~/.config/usbtree/` (`%APPDATA%\usbtree\` on Windows):
+Configuration lives in `~/.config/usbtree/` on Linux and macOS, and in `%APPDATA%\usbtree\` on Windows.
 
-- **`overrides.ids`** — personal names, one `vvvv:pppp Friendly Name` per line (`#` comments OK). Wins over descriptor strings and usb.ids:
+- **`overrides.ids`** holds personal device names, one `vvvv:pppp Friendly Name` entry per line. Lines starting with `#` are comments. Entries here take priority over descriptor strings and usb.ids.
 
   ```
   07fd:000b MOTU M2 Audio Interface
   ```
 
-- **`usb.ids`** — written by `usbtree --updatelist` (from the [systemd/hwdata](https://github.com/systemd/hwdata) mirror). Takes priority over the snapshot compiled into the binary.
+- **`usb.ids`** is written by `usbtree --updatelist`, which downloads the database from the [systemd/hwdata](https://github.com/systemd/hwdata) mirror. It takes priority over the snapshot compiled into the binary.
 
 ## Activity metrics (Linux)
 
-The header shows the active source:
+The header shows which activity source is in use:
 
-- **`◌ urb activity`** — unprivileged default: URB-count deltas from sysfs `urbnum`, shown as URBs/s
-- **`◉ usbmon bytes/s`** — real per-device bandwidth when `/sys/kernel/debug/usb/usbmon` is readable (root + usbmon module loaded)
+- **`◌ urb activity`** is the unprivileged default. It computes URB-count deltas from sysfs `urbnum` and shows them as URBs per second.
+- **`◉ usbmon bytes/s`** shows real per-device bandwidth. It is used when `/sys/kernel/debug/usb/usbmon` is readable, which requires root and the usbmon kernel module.
 
-`sudo` alone is **not enough** — the `usbmon` module must be loaded or usbtree silently falls back to URB activity:
+Running with `sudo` alone is not enough. If the usbmon module is not loaded, hubscope silently falls back to URB activity:
 
 ```sh
 sudo modprobe usbmon
 sudo "$(command -v usbtree)"
 ```
 
-The absolute path matters: `sudo`'s `secure_path` excludes `~/.local/bin`, so plain `sudo usbtree` fails unless installed to `/usr/local/bin`. Load usbmon at boot with `echo usbmon | sudo tee /etc/modules-load.d/usbmon.conf`; needs `CONFIG_USB_MON` (standard on mainstream kernels).
+The absolute path matters because `sudo`'s `secure_path` excludes `~/.local/bin`. To load usbmon at boot:
 
-macOS/Windows have no unprivileged per-device traffic counter (`sudo` doesn't help), so live activity isn't implemented there — the header reads `◌ activity n/a on this platform`.
+```sh
+echo usbmon | sudo tee /etc/modules-load.d/usbmon.conf
+```
+
+The kernel must be built with `CONFIG_USB_MON`, which is standard on mainstream kernels.
+
+On macOS and Windows there is no unprivileged per-device traffic counter, and `sudo` does not change that. Live activity is therefore not implemented there, and the header reads `◌ activity n/a on this platform`.
 
 ## How it works
 
-Rescans every second; hot-plug detection is a snapshot diff between scans. Paths use sysfs-style naming (`1-1.4` = bus 1, port 1, port 4) on every platform, built from each device's port chain; root hubs are synthesized from the bus list.
+hubscope rescans the bus every second. Hot-plug detection is a diff between consecutive snapshots. Paths use sysfs-style naming, such as `1-1.4` for bus 1, port 1, port 4, on every platform. Each path is built from the device's port chain, and root hubs are synthesized from the bus list.
 
-Releases are automated with [release-please](https://github.com/googleapis/release-please): conventional commits on `main` roll into a release PR; merging it tags a version and builds the binaries.
+## Project structure
+
+```
+hubscope/
+├── src/
+│   ├── main.rs          # entry point and CLI dispatch
+│   ├── cli.rs           # command-line flags
+│   ├── app.rs           # application state
+│   ├── ui.rs            # ratatui rendering
+│   ├── events.rs        # hot-plug event log
+│   ├── usb.rs           # device enumeration (nusb)
+│   ├── usb/storage*.rs  # per-platform storage discovery
+│   ├── metrics.rs       # Linux activity metrics
+│   └── pci.rs           # PCI view
+├── tests/cli_tests.rs   # command-line tests
+├── docs/                # project page and screenshots
+├── scripts/             # installers and helper scripts
+├── tapes/               # demo recording scripts
+├── .github/workflows/   # CI, release, and Pages workflows
+├── Cargo.toml
+└── Taskfile.yml
+```
 
 ## Development
 
-Common commands live in the [Taskfile](https://taskfile.dev) — `task -l` lists them (`task demo`, `task test`, `task lint`, `task ci`, `task shots`, `task hooks`). The demo GIF/PNG in `docs/screenshots/` are rendered headlessly by driving `usbtree --demo` with [VHS](https://github.com/charmbracelet/vhs) tapes from `tapes/`, re-committed by the [Screenshots workflow](.github/workflows/screenshots.yml) when `src/` or the tapes change.
+Build and test with Cargo:
 
-Contributions welcome — see [CONTRIBUTING.md](.github/CONTRIBUTING.md); security reports follow [SECURITY.md](.github/SECURITY.md).
+```sh
+cargo build
+cargo test
+cargo build --release
+```
 
-## License
+The repository also includes a `Taskfile.yml` and a pre-commit hook in `.githooks/`. Check those files for the project's task definitions before relying on them.
 
-[MIT](LICENSE).
+Releases are automated with [release-please](https://github.com/googleapis/release-please), which is configured in `release-please-config.json`. Conventional commits on the main bran
